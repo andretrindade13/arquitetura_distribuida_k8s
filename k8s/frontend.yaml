@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guess-frontend-deployment
+  labels:
+    app: guess-frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: guess-frontend
+  template:
+    metadata:
+      labels:
+        app: guess-frontend
+    spec:
+      containers:
+      - name: frontend-app
+        image: andretech13/guess-frontend:v1
+        command: ["nginx"]
+        args: ["-g", "daemon off;"]
+        ports:
+        - containerPort: 80 # Porta padrão que o Nginx expõe dentro do container
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: guess-frontend-service
+spec:
+  type: NodePort
+  ports:
+  - port: 80
+    targetPort: 80
+    nodePort: 30080
+  selector:
+    app: guess-frontend

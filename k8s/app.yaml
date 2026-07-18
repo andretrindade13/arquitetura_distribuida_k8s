@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guess-app-deployment
+  labels:
+    app: guess-app
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: guess-app
+  template:
+    metadata:
+      labels:
+        app: guess-app
+    spec:
+      containers:
+      - name: flask-app
+        image: andretech13/guess-backend:v1
+        ports:
+        - containerPort: 5000
+        env:
+        - name: DB_TYPE
+          value: "postgres"
+        - name: DB_HOST
+          value: "db"
+        - name: DB_USER
+          value: "postgres"
+        - name: DB_PASSWORD
+          value: "postgres"
+        - name: DB_NAME
+          value: "guess_db"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "256Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5000
+    targetPort: 5000
+  selector:
+    app: guess-app

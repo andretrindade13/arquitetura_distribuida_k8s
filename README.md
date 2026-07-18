@@ -1,91 +1,72 @@
-# Guess Game
+# Arquitetura em Kubernetes (K8s)
 
-**Guess Game** é um jogo de adivinhação desenvolvido com backend em **Flask/Python** e frontend em **React**. O projeto tem arquitetura em três camadas, suporte a containerização com Docker e abstração de persistência por repositório.
+Este projeto consiste na reimplementação da aplicação distribuída do jogo Guess Game (Projeto base para o estudo) utilizando os conceitos de orquestração do Kubernetes, executado em um cluster local K3D.
 
----
+## Descrição dos Componentes Instalados
 
-## Visão Geral
+A arquitetura do sistema foi desenhada seguindo o modelo de microsserviços na pasta `/k8s`, composta pelos seguintes componentes:
 
-- Backend: Flask + Python 3.10
-- Frontend: React + TypeScript
-- Banco de dados principal: PostgreSQL
-- Alternativas: SQLite e DynamoDB
-- Orquestração: Docker Compose
-- Proxy reverso: Nginx serve o frontend e encaminha `/api/` para o backend
+1. **Banco de Dados (`db.yaml`)**:
+   * **Deployment (`guess-db-deployment`)**: Gerencia um Pod rodando uma imagem oficial do PostgreSQL (`postgres:15-alpine`), mapeando os dados para persistência.
+   * **Service (`guess-db-service`)**: Um serviço do tipo `ClusterIP` que expõe a porta `5432` internamente no cluster, permitindo que apenas o backend se comunique com o banco de dados de forma segura.
 
----
+2. **Backend API (`app.yaml`)**:
+   * **Deployment (`guess-app-deployment`)**: Gerencia os Pods da API Flask em Python, responsável por processar as regras de negócio e persistência. Consome as credenciais e variáveis de ambiente necessárias para conexão .
+   * **Services**: 
+     * `guess-app-service`: Serviço interno para distribuição de carga.
+     * `backend`: Um serviço `ClusterIP` dedicado na porta `5000` para atuar como o DNS interno (`http://backend:5000`) exigido pela configuração de proxy reverso do frontend.
 
-## Funcionalidades
+3. **Escalonamento Automático (`hpa.yaml`)**:
+   * **HorizontalPodAutoscaler (`guess-app-hpa`)**: Monitora o `guess-app-deployment`. Está configurado para realizar o escalonamento horizontal automático (Autoscale) variando de **1 a 10 réplicas** do backend, disparado sempre que o consumo médio de CPU dos Pods ultrapassar **50%**.
 
-- Criar um novo jogo com senha secreta
-- Enviar tentativas de adivinhação
-- Feedback de acertos por posição correta e letra correta em posição errada
-- Armazenamento de jogos via repositório configurável
-- Execução local e via Docker Compose
-
----
-
-## Estrutura do Projeto
-
-- `/frontend`: aplicação React, testes e Dockerfile do frontend
-- `/guess`: backend Flask e lógica de jogo
-- `/repository`: abstração de persistência e implementações para PostgreSQL, SQLite e DynamoDB
-- `Dockerfile`: imagem do backend Flask
-- `docker-compose.yaml`: orquestração de `db`, `backend` e `frontend`
-- `nginx.conf`: proxy reverso para frontend e API
-- `run.py`: inicializador do Flask
-- `start-backend.sh`: script de ambiente para execução local
+4. **Frontend Interface (`frontend.yaml`)**:
+   * **Deployment (`guess-frontend-deployment`)**: Gerencia o Pod da interface gráfica construída em React, empacotada e servida por um servidor web Nginx otimizado.
+   * **Service (`guess-frontend-service`)**: Um serviço do tipo `NodePort` mapeado na porta externa **`30080`**, permitindo o acesso direto à interface do usuário a partir do navegador da máquina hospedeira sem a necessidade de um Ingress Controller.
 
 ---
 
-## 3. Executar com Docker Compose
+## Como Rodar o Projeto
 
-O Docker Compose orquestra os serviços de frontend, backend e banco de dados juntos.
+Todos os manifestos necessários para a execução estão localizados na pasta `/k8s`. 
 
-1. No diretório raiz do projeto, execute:
+Navegue até o diretório do ambiente:
+```bash
+cd k8s
+```
 
-   ```bash
-   docker compose up --build
-   ```
+## 1. Inicializar os Componentes
+Aplique os manifestos na ordem abaixo para subir o Banco de Dados, o Backend (Flask), o Autoscale e o Frontend:
 
-2. Acesse o frontend em:
+```bash
+# 1. Subir o banco de dados PostgreSQL
+kubectl apply -f db.yaml
 
-   ```bash
-   http://localhost:8080
-   ```
+# 2. Subir a API Backend (Flask) e seus serviços
+kubectl apply -f app.yaml
 
-### Serviços provisionados
+# 3. Ativar o AutoScale (HPA) para o Backend
+kubectl apply -f hpa.yaml
 
-- `db`: PostgreSQL 15-alpine com volume persistente `db_data`
-- `backend`: Flask app expondo a API
-- `frontend`: React servido pelo Nginx na porta `8080`
+# 4. Subir a interface gráfica (Frontend)
+kubectl apply -f frontend.yaml
+```
 
----
+## 2. Verificar o Status do Cluster
+Aguarde alguns instantes e certifique-se de que todos os Pods estão com o status Running:
+```bash
+kubectl get pods
+```
+Para verificar o status do escalonamento automático:
+```bash
+kubectl get hpa
+```
+## Como Acessar e Testar
+Como o ambiente está rodando localmente dentro do cluster, utilizamos o redirecionamento de portas (port-forward) para expor os serviços para o navegador a partir do localhost
 
-## Arquitetura e Decisões Técnicas
+Abra terminais dedicados para os comandos a seguir:
 
-### Arquitetura do Sistema
-
-A aplicação segue uma arquitetura de três camadas:
-
-- **Frontend**: SPA React isolada em `/frontend`.
-- **Backend**: API Flask em `/guess`.
-- **Persistência**: abstração por repositório em `/repository`.
-
-### Containerização e Otimização
-
-A ideia principal foi deixar tudo mais fácil de executar e também apresentar um fluxo que mostre uso de container em cada camada.
-
-- O backend usa `python:3.10-slim` porque é uma imagem mais leve e suficiente para rodar o Flask sem muita coisa extra.
-- No Dockerfile do backend, as dependências são instaladas antes de copiar o código. Isso ajuda o Docker a reaproveitar a camada de instalação quando o código muda, o que é um detalhe importante para builds mais rápidos.
-- O frontend foi feito com um build em duas etapas (`node:18-alpine` após `nginx:alpine`) para separar a fase de compilação do React da fase de execução. Assim, a imagem final só contém os arquivos estáticos e o Nginx, evitando peso desnecessário.
-- O Nginx é usado como proxy reverso para servir a interface e encaminhar as chamadas de API ao backend. Esse arranjo deixa claro que a aplicação web e a API são serviços distintos.
-
-### Docker Compose e Rede
-
-- O `docker-compose.yaml` junta `db`, `backend` e `frontend` em uma rede interna chamada `game_net`.
-- O frontend expõe a porta `8080` para fora, enquanto o banco e o backend ficam internos. Isso ajuda a demonstrar um padrão comum de segurança e isolamento em containerização.
-- O PostgreSQL usa volume nomeado `db_data` para manter dados entre reinícios dos containers.
-- O backend declara `depends_on: db` para garantir que o serviço de banco esteja disponível antes de iniciar. Isso não substitui verificações de saúde completas, mas serve para o fluxo básico de inicialização.
-- O `deploy.replicas: 3` no backend mostra um conceito de escalabilidade, mesmo que no Docker Compose isso não seja um balanceamento de produção completo.
-
+### 1. Liberar o Frontend
+```bash
+kubectl port-forward svc/guess-frontend-service 30080:80
+```
+Acesse no seu navegador: http://localhost:30080
